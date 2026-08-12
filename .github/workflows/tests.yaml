@@ -1,0 +1,70 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: maven
+
+      # `verify` roda as DUAS camadas numa só passada: Surefire (*Test, unit/slice em H2) e
+      # Failsafe (*IT, contra um PostgreSQL 16 real via Testcontainers). O runner ubuntu-latest
+      # já traz o Docker, então o Testcontainers sobe o container sozinho — sem bloco services:
+      # nem setup extra. Nenhum secret é necessário: os perfis test/it fixam jwt.secret e
+      # app.admin.password, e o datasource dos *IT vem do @ServiceConnection do container.
+      - name: Run tests
+        run: ./mvnw -B -ntp verify
+
+      - name: Upload coverage report (JaCoCo)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jacoco-coverage
+          path: target/site/jacoco/
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+
+  # Prova que a imagem entregável constrói: o multi-stage do Dockerfile empacota o jar no próprio
+  # build (mvn package -DskipTests), então uma regressão no Dockerfile aparece aqui — os testes são
+  # responsabilidade do job test, que roda em paralelo. O BuildKit (builder default do Docker no
+  # runner) atende o RUN --mount=type=cache do Dockerfile.
+  docker-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t university-api:ci .
