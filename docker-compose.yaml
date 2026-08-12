@@ -1,0 +1,132 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: university-api-postgres
+    environment:
+      # :? aborta o `up` apontando a variável se ela faltar/vazia no .env — falha cedo e clara,
+      # em vez de virar string vazia e quebrar depois, obscuro, no boot do container.
+      POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
+      POSTGRES_USER: ${DB_USERNAME:?set DB_USERNAME in .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    ports:
+      # "5433:5432" é HOST:CONTAINER (esquerda:direita).
+      # Direita 5432 = porta INTERNA da rede do compose, onde o Postgres escuta: o app fala com o banco
+      # em postgres:5432, e esse 5432 nunca vira socket no seu host.
+      # Esquerda 5433 = porta no seu host, publicada para ferramentas locais (psql,
+      # flyway-maven-plugin) alcançarem o banco; fica em 5433, não 5432, para desviar do Postgres nativo
+      # local já ocupando a 5432 do host.
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      # Gate de subida do app (depends_on): pg_isready confirma que o banco está aceitando conexões.
+      # -h localhost força o check via TCP: no primeiro boot, o initdb sobe um servidor temporário que
+      # escuta só no socket Unix — pelo socket o check passaria cedo demais; via TCP só passa o definitivo.
+      # -d mira o banco real da aplicação: sem ele o libpq usa um banco com o nome do usuário — se não
+      # existir, cada check vira uma tentativa de conexão falha logada; se existir (usuário 'postgres',
+      # banco default do cluster), o check mira um banco que não é o da aplicação.
+      test: ["CMD-SHELL", "pg_isready -h localhost -U ${DB_USERNAME} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      # Margem do initdb do primeiro boot: falhas dentro dela não contam para retries.
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          # Teto de memória do Postgres; par do teto do app abaixo.
+          memory: 256m
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Nomeia a imagem construída: university-api:latest (senão o Compose usaria o nome
+    # implícito projeto-serviço).
+    image: university-api:latest
+    # Todo 'up' reconstrói a imagem a partir do código local (dispensa o --build).
+    pull_policy: build
+    container_name: university-api-app
+    # Sem 'ports': o app não publica porta no host. O tráfego externo entra pelo nginx (rate limit
+    # na borda) e chega ao app pela rede interna do compose (nginx -> app:8080).
+    environment:
+      SPRING_PROFILES_ACTIVE: container
+      # DB_HOST/DB_PORT: o app fala com o serviço 'postgres' na 5432 da rede interna do compose.
+      # Literais aqui (não no .env) porque a topologia muda por modo de execução.
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:?set DB_NAME in .env}
+      DB_USERNAME: ${DB_USERNAME:?set DB_USERNAME in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (256-bit minimum)}
+      JWT_EXPIRATION: ${JWT_EXPIRATION:?set JWT_EXPIRATION in .env (milliseconds)}
+      # Admin semeado no primeiro boot.
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env (strong admin password)}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    # Margem para o graceful shutdown do Boot (por default ele espera até 30s os requests em voo)
+    # antes do SIGKILL — com o default do Docker (10s), o desligamento seria cortado no meio.
+    stop_grace_period: 35s
+    # Hardening: rootfs somente-leitura com /tmp gravável em tmpfs (Tomcat/java.io.tmpdir
+    # escrevem só ali), capabilities zeradas e sem escalação de privilégio. O usuário
+    # não-root (10001) já vem da imagem; o seccomp default do Docker filtra syscalls perigosas.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # Gate de subida do nginx (depends_on): grupo readiness do Spring Boot ("pronto para
+      # tráfego"). O Postgres na subida já é garantido pelo depends_on acima.
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health/readiness"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          # Base do -XX:MaxRAMPercentage=75 do Dockerfile: heap de até ~384m + overhead da JVM. O docker
+          # compose v2 aplica este limite (o legado docker-compose v1 ignorava deploy.resources — só valia no Swarm).
+          memory: 512m
+
+  nginx:
+    image: nginx:stable-alpine
+    container_name: university-api-nginx
+    # "8080:80" é HOST:CONTAINER (esquerda:direita).
+    # Direita 80 = porta INTERNA da rede do compose, onde o nginx escuta.
+    # Esquerda 8080 = porta no seu host, publicada como a entrada pública da API (quem atende
+    # nela é o nginx, não o app).
+    ports:
+      - "8080:80"
+    # Config via Compose configs: injetada como arquivo read-only. 'source' referencia o config de
+    # topo (bloco 'configs:'); 'target' é o caminho no container, substituindo o nginx.conf da imagem.
+    configs:
+      - source: nginx_config
+        target: /etc/nginx/nginx.conf
+    depends_on:
+      app:
+        # Sobe após o app estar saudável: garante o upstream 'app' resolvível e evita janela de 502.
+        condition: service_healthy
+        # O nginx resolve o IP do upstream 'app' uma única vez, ao carregar a config. Quando o compose
+        # recria o app (todo 'up' com imagem nova), o IP pode mudar — e o nginx antigo passaria a
+        # responder 502; restart: true reinicia o nginx junto, relendo a config e re-resolvendo o nome.
+        restart: true
+    restart: unless-stopped
+
+volumes:
+  # Persiste o banco entre 'down'/'up'. 'docker compose down -v' apaga o volume — no boot seguinte o
+  # Flyway recria o schema do zero.
+  postgres_data:
+
+configs:
+  # Config do nginx vinda de um arquivo versionado (atributo 'file' do Compose configs). Montada
+  # read-only (mode 0444) no container do nginx.
+  nginx_config:
+    file: ./nginx.conf

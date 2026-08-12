@@ -1,0 +1,60 @@
+# Build artifacts
+target/
+*.jar
+*.war
+*.ear
+
+# Arquivos de IDE
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Logs
+*.log
+
+# SO Archives
+.DS_Store
+Thumbs.db
+
+# Maven wrapper
+.mvn/
+mvnw
+mvnw.cmd
+
+# Env
+.env
+.env.example
+
+# Kubernetes
+k8s/
+kustomization.yaml
+
+# CI (GitHub Actions)
+.github/
+
+# Docker
+docker-compose.yaml
+Dockerfile
+.dockerignore
+nginx.conf
+
+# Claude Code
+.claude/
+
+# GitNexus
+.gitnexus/
+
+# Documentation
+README.md
+README.pt.md
+CLAUDE.md
+AGENTS.md
+HELP.md
+endpoints/
