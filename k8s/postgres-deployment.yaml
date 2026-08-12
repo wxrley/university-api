@@ -1,0 +1,99 @@
+# Deployment do PostgreSQL — o banco da aplicação no cluster (dados no PVC abaixo).
+# --- PVC: disco persistente do banco (1Gi, ReadWriteOnce) — sobrevive à recriação do pod;
+# apagar o PVC apaga o banco — no boot seguinte o Flyway recria o schema do zero. ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: "1Gi"
+---
+# --- Deployment do Postgres: sobe o pod postgres:16-alpine, monta o PVC e lê POSTGRES_* do app-secret. ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  # Recreate: encerra o pod antigo antes de criar o novo num update — evita dois Postgres disputando
+  # o mesmo PVC ReadWriteOnce, que é RW por nó, não por pod (deadlock no rollout / risco de corrupção);
+  # num banco de instância única, a breve janela sem banco durante o update é aceitável.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      # O pod não fala com a API do Kubernetes: sem o automount, o token da ServiceAccount não é
+      # montado no container — uma credencial a menos exposta se o processo for comprometido.
+      automountServiceAccountToken: false
+      # seccomp RuntimeDefault filtra syscalls perigosas (sem seccompProfile o pod rodaria Unconfined).
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          # POSTGRES_*: nomes que a imagem do Postgres exige, mapeados do mesmo app-secret gerado do .env
+          # (fonte única). O app lê os mesmos valores como DB_NAME/USERNAME/PASSWORD.
+          env:
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret
+                  key: DB_NAME
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret
+                  key: DB_USERNAME
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret
+                  key: DB_PASSWORD
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+          # Probes: pg_isready confirma que o banco está aceitando conexões.
+          # -h localhost força o check via TCP: no primeiro boot, o initdb sobe um servidor temporário que
+          # escuta só no socket Unix — pelo socket o check passaria cedo demais; via TCP só passa o definitivo.
+          # -d mira o banco real da aplicação: sem ele o libpq usa um banco com o nome do usuário — se não
+          # existir, cada check vira uma tentativa de conexão falha logada; se existir (usuário 'postgres',
+          # banco default do cluster), o check mira um banco que não é o da aplicação.
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -h localhost -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -h localhost -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 5
+          # Teto de memória do Postgres; par do teto do app (app-deployment.yaml).
+          resources:
+            limits:
+              memory: "256Mi"
+            requests:
+              memory: "128Mi"
+      volumes:
+        - name: postgres-data
+          persistentVolumeClaim:
+            claimName: postgres-pvc

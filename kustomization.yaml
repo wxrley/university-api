@@ -1,0 +1,42 @@
+# Kustomize monta o deploy do k8s. Sobe com 'kubectl apply -k .' a partir da raiz do projeto —
+# a kustomization mora aqui (e não em k8s/) porque o Kustomize só lê arquivos dentro da sua pasta,
+# e o .env (a fonte única de segredos) fica na raiz do projeto.
+#
+# Em produção o segredo não vem de um .env do repo: troque o secretGenerator por um cofre
+# (Sealed Secrets, SOPS, External Secrets); o resto (ConfigMap, deployments, services) fica igual.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: university-api
+
+resources:
+  - k8s/namespace.yaml
+  - k8s/postgres-deployment.yaml
+  - k8s/postgres-service.yaml
+  - k8s/app-deployment.yaml
+  - k8s/app-service.yaml
+  - k8s/app-ingress.yaml
+  - k8s/network-policy.yaml
+
+# Mantém o hash no nome dos gerados (app-secret-<hash>): trocar um valor muda o nome e dispara o
+# restart dos Deployments que o usam. O Kustomize reescreve as referências (envFrom/secretKeyRef) sozinho.
+# app-secret: Secret único gerado dos 7 valores do .env (base64 automático). App e Postgres leem dele.
+secretGenerator:
+  - name: app-secret
+    envs:
+      - .env
+
+# app-configmap: config não-secreta e por-modo (topologia + perfil). Literais — não vem do .env.
+configMapGenerator:
+  - name: app-configmap
+    literals:
+      - SPRING_PROFILES_ACTIVE=container
+      - DB_HOST=postgres
+      # DB_PORT=5432 é o lado interno. Do host, o acesso é "kubectl port-forward 5434:5432"
+      # (README, Visualizar o banco), também HOST:CONTAINER (esquerda:direita).
+      # Direita 5432 = porta INTERNA do cluster, onde o Postgres escuta (Service ClusterIP + pod): o app
+      # fala com o banco em postgres:5432, e esse 5432 nunca vira socket no seu host (o ClusterIP só
+      # existe dentro do cluster, o pod tem rede própria).
+      # Esquerda 5434 = porta no seu host, aberta pelo kubectl para ferramentas locais alcançarem o
+      # banco; fica em 5434, não 5432, para desviar do Postgres nativo local já ocupando a 5432 do host.
+      - DB_PORT=5432

@@ -1,0 +1,52 @@
+# NetworkPolicy restringe quem fala com o PostgreSQL: só os pods da aplicação (app: university-api),
+# na porta 5432. Sem isso, o ClusterIP do postgres é alcançável por qualquer pod do cluster.
+# Requer um CNI que aplique NetworkPolicy (o default do Minikube ignora; habilite com --cni=calico).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-allow-app-only
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: university-api
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# NetworkPolicy restringe quem fala com a API: só o controller do ingress-nginx, na porta 8080. Sem
+# isso, qualquer pod do cluster alcança o Service diretamente, contornando o Ingress — o que passa a
+# importar com server.forward-headers-strategy=framework (nginx.conf/application-container.properties),
+# que faz a app confiar em X-Forwarded-Host/Proto de quem quer que fale com ela. kubectl port-forward
+# continua funcionando: tuneliza via kubelet, sem passar pelas regras de NetworkPolicy da CNI.
+# Labels do controller confirmados no addon ingress do Minikube (kubectl get pods -n ingress-nginx
+# --show-labels); requer um CNI que aplique NetworkPolicy (o default do Minikube ignora; habilite com
+# --cni=calico).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-allow-ingress-only
+spec:
+  podSelector:
+    matchLabels:
+      app: university-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+              app.kubernetes.io/component: controller
+      ports:
+        - protocol: TCP
+          port: 8080

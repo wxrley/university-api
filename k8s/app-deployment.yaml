@@ -1,0 +1,126 @@
+# Deployment da aplicação: probes via grupos liveness/readiness do Spring Boot
+# (/actuator/health/{liveness,readiness}).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: university-api
+  labels:
+    app: university-api
+spec:
+  # O throttle de login (LoginAttemptService) conta as falhas em memória, por instância da
+  # aplicação — o teto de tentativas vale por réplica; com replicas=1, o teto por réplica
+  # equivale ao teto global da conta.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: university-api
+  template:
+    metadata:
+      labels:
+        app: university-api
+    spec:
+      # O pod não fala com a API do Kubernetes: sem o automount, o token da ServiceAccount não é
+      # montado no container — uma credencial a menos exposta se o processo for comprometido.
+      automountServiceAccountToken: false
+      # Hardening: runAsNonRoot recusa subir como root; runAsUser fixa o UID (10001, o da imagem);
+      # fsGroup define o grupo dono dos volumes; seccomp RuntimeDefault filtra syscalls perigosas.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # Margem para o graceful shutdown do Boot (por default ele espera até 30s os requests em voo)
+      # antes do SIGKILL — o default do kubelet (30s) empataria com o limite do Boot, sem folga.
+      terminationGracePeriodSeconds: 35
+      # Espera o PostgreSQL aceitar conexões antes de subir a aplicação (pg_isready só retorna 0
+      # quando o servidor aceita conexões normalmente; durante o startup a porta aceita TCP mas
+      # o banco ainda rejeita conexões).
+      # -d mira o banco real da aplicação: sem ele o libpq usa um banco com o nome do usuário — se não
+      # existir, cada check vira uma tentativa de conexão falha logada; se existir (usuário 'postgres',
+      # banco default do cluster), o check mira um banco que não é o da aplicação.
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret
+                  key: DB_USERNAME
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret
+                  key: DB_NAME
+          command: ["sh", "-c", "until pg_isready -h postgres -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\"; do echo 'Waiting for PostgreSQL...'; sleep 2; done"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: university-api
+          image: university-api:latest
+          # Usa a imagem local já carregada no Minikube — não tenta puxar de um registry.
+          imagePullPolicy: Never
+          # Filesystem read-only (só /tmp gravável, via emptyDir em memória), sem escalação de privilégio, sem capabilities.
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 8080
+          # Config injetada por dois objetos gerados pelo Kustomize: app-configmap (literais: perfil +
+          # topologia) e app-secret (os 7 valores do .env, a fonte única). Detalhes na kustomization.yaml.
+          envFrom:
+            - configMapRef:
+                name: app-configmap
+            - secretRef:
+                name: app-secret
+          volumeMounts:
+            # /tmp gravável: o app (Tomcat embarcado, java.io.tmpdir) escreve aqui; resto do FS é read-only.
+            - name: tmp
+              mountPath: /tmp
+          # Grupo readiness do Spring Boot: Kubernetes só envia tráfego quando o app está pronto. Por
+          # padrão não inclui o Postgres; para incluir: ...group.readiness.include=readinessState,db.
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # Grupo liveness (só o estado interno do app): Kubernetes reinicia o container se o app travar.
+          # Usar este grupo, e não o /health agregado, evita reinícios inúteis quando a falha é
+          # externa (ex.: Postgres fora) — reiniciar o app não conserta o banco.
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          # startupProbe: Kubernetes aguarda o app inicializar pela primeira vez (grupo readiness).
+          # Sem isso, livenessProbe pode reiniciar o container antes do Spring Boot terminar de subir.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+          # Limite 512Mi: base do MaxRAMPercentage=75 da imagem (heap de até ~384m + overhead da JVM).
+          resources:
+            limits:
+              memory: "512Mi"
+            requests:
+              memory: "256Mi"
+      volumes:
+        # medium: Memory: o /tmp fica em tmpfs (RAM) em vez do disco do nó.
+        - name: tmp
+          emptyDir:
+            medium: Memory

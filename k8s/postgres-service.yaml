@@ -1,0 +1,16 @@
+# Service interno do PostgreSQL (ClusterIP — sem acesso externo). O app conecta pelo hostname
+# "postgres" (nome do service, o DB_HOST do app-configmap). ClusterIP não isola por namespace;
+# quem restringe o acesso apenas aos pods do app é a network-policy.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels:
+    app: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+  type: ClusterIP

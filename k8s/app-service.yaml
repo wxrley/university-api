@@ -1,0 +1,16 @@
+# Service interno da aplicação (ClusterIP — sem exposição direta). O tráfego externo entra pelo
+# Ingress (app-ingress.yaml), que aplica o rate limit na borda; para acesso local sem Ingress,
+# o kubectl port-forward abre um túnel direto ao Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: university-api-service
+  labels:
+    app: university-api
+spec:
+  selector:
+    app: university-api
+  ports:
+    - port: 8080
+      targetPort: 8080
+  type: ClusterIP

@@ -1,0 +1,62 @@
+# Dois Ingress aplicam rate limit por IP na borda (defesa volumétrica contra brute-force),
+# complementando o throttle por conta do LoginAttemptService. As anotações de limite do
+# ingress-nginx valem por-Ingress, não por-path: por isso /auth tem um Ingress estrito e o
+# resto um folgado — com o mesmo host, o nginx casa o prefixo mais específico.
+#
+# Requer o ingress-controller nginx e o host mapeado para o IP do cluster (setup no README,
+# Execução — Opção 3).
+# O limite é por IP do cliente: atrás de proxy/LoadBalancer, habilite use-forwarded-headers no
+# controller para ler o X-Forwarded-For, senão o limite recai sobre o IP do proxy e vira inútil.
+# Ao estourar o limite o controller responde 503 por default; o patch versionado
+# ingress-nginx-controller-patch.yaml troca para 429 (RFC 6585), o mesmo código do throttle da API.
+# Par no Docker: nginx.conf impõe os mesmos limites na borda do compose — mudou num, mude no outro.
+# --- Ingress estrito para o login: poucas tentativas por minuto. ---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: university-api-auth-ingress
+  annotations:
+    # limit-rpm: requisições por minuto por IP cliente e por réplica do ingress-nginx (usa o limit_req do nginx).
+    nginx.ingress.kubernetes.io/limit-rpm: "10"
+    # burst-multiplier 1: a rajada fica igual ao limit-rpm, sem amplificação (o default é 5x).
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "1"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: university-api.local
+      http:
+        paths:
+          - path: /auth
+            pathType: Prefix
+            backend:
+              service:
+                name: university-api-service
+                port:
+                  number: 8080
+---
+# --- Ingress geral para o resto da API: limite folgado (proteção leve contra abuso). ---
+# Ajuste ou remova o limit-rps conforme a necessidade real de tráfego.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: university-api-ingress
+  annotations:
+    # limit-rps: requisições por segundo por IP cliente e por réplica do ingress-nginx (5 r/s ≡ 300 r/m). A documentação
+    # oficial define a rajada como limite × burst-multiplier (default 5): 5 × 4 = burst 20, o pico
+    # instantâneo tolerado. Com limit-rpm um burst abaixo da taxa seria inexpressável: o menor
+    # possível seria 300 (multiplier mínimo 1).
+    nginx.ingress.kubernetes.io/limit-rps: "5"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "4"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: university-api.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: university-api-service
+                port:
+                  number: 8080

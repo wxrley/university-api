@@ -1,0 +1,11 @@
+# Fragmento de patch para o ConfigMap global do ingress-nginx — objeto criado pelo addon do
+# Minikube, fora do `kubectl apply -k .` (o controller não é gerenciado por esta kustomization).
+# A documentação oficial define a chave limit-req-status-code (default: 503) como o único
+# mecanismo para o código de rejeição do rate limit — não existe annotation por-Ingress; o
+# 429 (RFC 6585) alinha a borda ao throttle de login da API.
+# Par no Docker: a diretiva limit_req_status 429 do nginx.conf — mudou num, mude no outro.
+# Aplicar depois de `minikube addons enable ingress`; re-habilitar o addon recria o ConfigMap
+# zerado, então reaplique:
+#   kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge --patch-file k8s/ingress-nginx-controller-patch.yaml
+data:
+  limit-req-status-code: "429"
