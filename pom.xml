@@ -1,0 +1,296 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/> <!-- lookup parent from repository -->
+    </parent>
+    <groupId>com.wxrley</groupId>
+    <artifactId>university-api</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <name>university-api</name>
+    <description>university-api</description>
+    <url/>
+    <licenses>
+        <license/>
+    </licenses>
+    <developers>
+        <developer/>
+    </developers>
+    <scm>
+        <connection/>
+        <developerConnection/>
+        <tag/>
+        <url/>
+    </scm>
+    <properties>
+        <java.version>25</java.version>
+        <!-- Amarra a biblioteca do MapStruct e o processador que gera os *MapperImpl a partir dela:
+             as duas declaracoes ficam em secoes distantes do arquivo e precisam da mesma versao -->
+        <mapstruct.version>1.6.3</mapstruct.version>
+        <!-- Coordenadas dos goals manuais do flyway-maven-plugin (flyway:info/migrate/validate/repair),
+             fora do boot do app. Miram o Postgres do compose, publicado no host em localhost:5433
+             (o perfil local usa ddl-auto=create, sem Flyway). Sobreponha com -Dflyway.url/-Dflyway.user/
+             -Dflyway.password; para reusar as DB_* do .env: 'set -a; source <(tr -d '\r' < .env); set +a'
+             (o tr descarta o \r de um .env salvo com CRLF, que contaminaria os valores). -->
+        <flyway.url>jdbc:postgresql://localhost:5433/${env.DB_NAME}</flyway.url>
+        <flyway.user>${env.DB_USERNAME}</flyway.user>
+        <flyway.password>${env.DB_PASSWORD}</flyway.password>
+    </properties>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-devtools</artifactId>
+            <scope>runtime</scope>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <!-- Flyway: migrations versionadas; governam o schema em container/prod.
+             flyway-database-postgresql e obrigatorio para PostgreSQL desde o Flyway 10 e fica
+             fora do starter, que nao tem como saber o banco de destino.
+             Versoes pelo BOM do Spring Boot. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
+        <!-- Base de teste: JUnit 6, Mockito, AssertJ. No Boot 4 a infra de teste foi modularizada por
+             tecnologia — o starter-test sozinho nao traz mais os slices, entao cada um entra explicito:
+               webmvc-test             @WebMvcTest, @AutoConfigureMockMvc e o @AutoConfigureRestTestClient
+               data-jpa-test           @DataJpaTest e o TestEntityManager
+               micrometer-metrics-test @AutoConfigureMetrics, que reativa o registry de metricas nos testes
+               security-test           a auto-config de seguranca do slice @WebMvcTest, que no Boot 3 vinha
+                                       dentro do proprio @AutoConfigureMockMvc; sem ela nao ha bean
+                                       HttpSecurity e o TestSecurityConfig nao sobe -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-micrometer-metrics-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>3.0.3</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>0.13.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>0.13.0</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>0.13.0</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mapstruct</groupId>
+            <artifactId>mapstruct</artifactId>
+            <version>${mapstruct.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <!-- Observabilidade: registry Prometheus expoe /actuator/prometheus para scraping;
+             o tracing injeta traceId/spanId nos logs (correlation IDs) em duas pecas — o bridge OTel,
+             que gera os IDs, e o modulo do Boot, que publica o Tracer e os leva ao MDC. O modulo passou
+             a ser obrigatorio no Boot 4, que tirou essa auto-config do spring-boot-autoconfigure: sozinho,
+             o bridge fica inerte e os logs perdem os IDs sem erro nenhum. Escolhido no lugar do
+             starter-opentelemetry, que arrastaria 6 MB de exporter OTLP para spans que nao enviamos.
+             Sem exporter de proposito — correlacao em log, sem envio de spans. Versoes pelo BOM. -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-otel</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-micrometer-tracing-opentelemetry</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Testcontainers: testes de integracao (*IT) contra um PostgreSQL real, validando
+             as migrations do Flyway e os comportamentos que o H2 nao reproduz (23505 das M2M,
+             ON DELETE SET NULL, SQL nativo, heranca JOINED). @ServiceConnection liga o datasource
+             ao container automaticamente. Versoes pelo testcontainers-bom (gerenciado pelo Spring Boot). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <executions>
+                    <!-- Gera META-INF/build-info.properties (versao, artefato, horario de build)
+                         consumido pelo endpoint /actuator/info -->
+                    <execution>
+                        <goals>
+                            <goal>build-info</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Gera os *MapperImpl do MapStruct na compilacao, virando -processorpath para o javac.
+                 E o unico caminho: desde o JDK 23 o javac ignora processor que esta so no classpath,
+                 entao uma dependencia do mapstruct-processor nao substitui este bloco -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.mapstruct</groupId>
+                            <artifactId>mapstruct-processor</artifactId>
+                            <version>${mapstruct.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>0.8.15</version>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <!-- report preso na fase test; o default do goal e verify. E o que faz `mvn test`
+                         emitir target/site/jacoco/index.html sem precisar de `mvn verify` -->
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Failsafe: roda os testes de integracao (*IT, contra Testcontainers) nas fases
+                 integration-test/verify, separados do Surefire (que so roda *Test, em H2). Assim
+                 `mvn test` continua rapido e `mvn verify` exercita o PostgreSQL real. Versao pelo parent. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Flyway Maven plugin: goals MANUAIS de migracao, fora do boot do app.
+                 No boot normal quem aplica as migrations e o proprio Spring Boot (perfis container/it);
+                 este plugin serve so para operar e inspecionar o banco pela linha de comando:
+                   flyway:info      mostra a versao atual do schema e as migrations aplicadas e pendentes
+                   flyway:migrate   aplica as migrations pendentes (V2, V3, ...) e as registra no historico
+                   flyway:validate  confere o checksum dos arquivos V*.sql contra o historico (pega edicao da V1 ja aplicada)
+                   flyway:repair    conserta a tabela flyway_schema_history (migration que falhou / checksum dessincronizado)
+                   flyway:baseline  carimba um baseline numa base ja existente (raro; o perfil container ja usa baseline-on-migrate)
+                   flyway:clean     BLOQUEADO por cleanDisabled=true contra acidente (apagaria o schema inteiro)
+                 As coordenadas de conexao vem das propriedades flyway.url/flyway.user/flyway.password
+                 (definidas em <properties>, reaproveitando as env vars DB_*); sobreponha com -Dflyway.*.
+                 O driver Postgres e o flyway-database-postgresql entram como dependencias do PLUGIN
+                 porque o classpath dele e isolado do projeto. Versao alinhada ao flyway-core (BOM). -->
+            <plugin>
+                <groupId>org.flywaydb</groupId>
+                <artifactId>flyway-maven-plugin</artifactId>
+                <version>${flyway.version}</version>
+                <configuration>
+                    <locations>filesystem:src/main/resources/db/migration</locations>
+                    <baselineOnMigrate>true</baselineOnMigrate>
+                    <cleanDisabled>true</cleanDisabled>
+                </configuration>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.postgresql</groupId>
+                        <artifactId>postgresql</artifactId>
+                        <version>${postgresql.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>org.flywaydb</groupId>
+                        <artifactId>flyway-database-postgresql</artifactId>
+                        <version>${flyway.version}</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>
